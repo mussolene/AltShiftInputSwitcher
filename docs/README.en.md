@@ -10,8 +10,11 @@ It is intended for users who prefer the Windows-style layout switch shortcut. In
 
 - `Option+Shift` in macOS apps switches the macOS input source.
 - `Option+Shift` in Microsoft Remote Desktop / Windows App is passed to Windows as `Alt+Shift`.
+- Layout switching happens on release of a clean `Option+Shift` chord. If another key is pressed, the switch is cancelled.
 - The app runs from the menu bar, not the Dock.
-- The menu bar item provides Start at Login, privacy settings shortcuts, and Quit.
+- The menu bar item provides permission status, Start at Login, privacy settings shortcuts, and Quit.
+- Start at Login is never enabled automatically.
+- The app has no network access, telemetry, or analytics.
 
 ## Install from DMG
 
@@ -22,6 +25,8 @@ It is intended for users who prefer the Windows-style layout switch shortcut. In
 5. Allow the app in macOS privacy settings:
    - `Privacy & Security -> Input Monitoring`
    - `Privacy & Security -> Accessibility`
+
+If permissions are missing, the app stays open in the menu bar and shows the current permission status instead of quitting.
 
 The app uses the bundle identifier `com.maxon.AltShiftInputSwitcher`.
 

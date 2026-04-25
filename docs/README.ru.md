@@ -10,8 +10,11 @@ AltShiftInputSwitcher - небольшое приложение для стро�
 
 - `Option+Shift` в macOS-приложениях переключает источник ввода macOS.
 - `Option+Shift` в Microsoft Remote Desktop / Windows App передается в Windows как `Alt+Shift`.
+- Переключение происходит при отпускании чистой комбинации `Option+Shift`. Если нажата еще одна клавиша, переключение отменяется.
 - Приложение работает из строки меню, а не из Dock.
-- В меню есть Start at Login, переходы в настройки приватности и Quit.
+- В меню есть статус разрешений, Start at Login, переходы в настройки приватности и Quit.
+- Start at Login никогда не включается автоматически.
+- У приложения нет сетевых запросов, телеметрии и аналитики.
 
 ## Установка из DMG
 
@@ -22,6 +25,8 @@ AltShiftInputSwitcher - небольшое приложение для стро�
 5. Разрешите приложение в настройках приватности macOS:
    - `Privacy & Security -> Input Monitoring`
    - `Privacy & Security -> Accessibility`
+
+Если разрешений нет, приложение остается в строке меню и показывает текущий статус разрешений, а не закрывается.
 
 Bundle identifier приложения: `com.maxon.AltShiftInputSwitcher`.
 

@@ -5,7 +5,11 @@ import Foundation
 import ServiceManagement
 
 private let triggerMask: CGEventFlags = [.maskAlternate, .maskShift]
-private var wasPressed = false
+private let modifierMask: CGEventFlags = [.maskAlternate, .maskShift, .maskControl, .maskCommand]
+private var triggerIsDown = false
+private var pendingSwitch = false
+private var chordCancelled = false
+private var bypassingTrigger = false
 private var lastSwitch = Date.distantPast
 private let suppressTrigger = !CommandLine.arguments.contains("--listen-only")
 private let bundleID = "com.maxon.AltShiftInputSwitcher"
@@ -15,6 +19,8 @@ private let remoteDesktopBundleIDs: Set<String> = [
     "com.microsoft.rdc.osx.beta",
 ]
 private var appController: AppController?
+private var eventTap: CFMachPort?
+private var eventTapRunLoopSource: CFRunLoopSource?
 
 private func log(_ message: String) {
     NSLog("AltShiftInputSwitcher: %@", message)
@@ -166,9 +172,18 @@ private func isLaunchAgentInstalled() -> Bool {
     FileManager.default.fileExists(atPath: launchAgentURL().path)
 }
 
+private func hasInputMonitoringAccess() -> Bool {
+    CGPreflightListenEventAccess()
+}
+
+private func hasAccessibilityAccess() -> Bool {
+    AXIsProcessTrustedWithOptions(nil)
+}
+
 final class AppController: NSObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let launchAtLoginItem = NSMenuItem(title: "Start at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+    private var permissionTimer: Timer?
 
     override init() {
         super.init()
@@ -178,11 +193,14 @@ final class AppController: NSObject {
             button.image?.isTemplate = true
         }
 
-        if !Bundle.main.bundlePath.hasPrefix("/Volumes/") && !isLaunchAgentInstalled() {
-            installLaunchAgent()
-        }
-
         rebuildMenu()
+        permissionTimer = Timer.scheduledTimer(
+            timeInterval: 2,
+            target: self,
+            selector: #selector(refreshPermissions),
+            userInfo: nil,
+            repeats: true
+        )
     }
 
     private func rebuildMenu() {
@@ -194,6 +212,24 @@ final class AppController: NSObject {
         let behaviorItem = NSMenuItem(title: "Option+Shift switches focused system", action: nil, keyEquivalent: "")
         behaviorItem.isEnabled = false
         menu.addItem(behaviorItem)
+
+        let inputStatus = hasInputMonitoringAccess() ? "granted" : "missing"
+        let accessibilityStatus = hasAccessibilityAccess() ? "granted" : "missing"
+        let inputStatusItem = NSMenuItem(title: "Input Monitoring: \(inputStatus)", action: nil, keyEquivalent: "")
+        let accessibilityStatusItem = NSMenuItem(title: "Accessibility: \(accessibilityStatus)", action: nil, keyEquivalent: "")
+        inputStatusItem.isEnabled = false
+        accessibilityStatusItem.isEnabled = false
+        menu.addItem(inputStatusItem)
+        menu.addItem(accessibilityStatusItem)
+
+        if eventTap == nil {
+            let inactiveItem = NSMenuItem(title: "Keyboard listener: inactive", action: nil, keyEquivalent: "")
+            inactiveItem.isEnabled = false
+            menu.addItem(inactiveItem)
+        }
+
+        menu.addItem(NSMenuItem(title: "Request Permissions", action: #selector(requestPermissions), keyEquivalent: ""))
+        menu.addItem(.separator())
 
         launchAtLoginItem.target = self
         launchAtLoginItem.state = isLaunchAgentInstalled() ? .on : .off
@@ -215,6 +251,21 @@ final class AppController: NSObject {
             installLaunchAgent()
         }
 
+        rebuildMenu()
+    }
+
+    @objc private func requestPermissions() {
+        _ = CGRequestListenEventAccess()
+        let accessibilityOptions = [
+            kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true
+        ] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(accessibilityOptions)
+        _ = setupEventTap()
+        rebuildMenu()
+    }
+
+    @objc private func refreshPermissions() {
+        _ = setupEventTap()
         rebuildMenu()
     }
 
@@ -255,56 +306,90 @@ if CommandLine.arguments.contains("--request-permission") {
     exit((listenGranted && accessibilityGranted) ? 0 : 2)
 }
 
-let hasListenAccess = CGPreflightListenEventAccess()
-if !hasListenAccess {
-    log("Input Monitoring permission is not granted")
-}
-
-let hasAccessibilityAccess = AXIsProcessTrustedWithOptions(nil)
-if suppressTrigger && !hasAccessibilityAccess {
-    log("Accessibility permission is not granted")
-}
-
-private let eventMask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
+private let eventMask =
+    CGEventMask(1 << CGEventType.flagsChanged.rawValue) |
+    CGEventMask(1 << CGEventType.keyDown.rawValue)
 
 private let callback: CGEventTapCallBack = { _, type, event, _ in
+    if type == .keyDown {
+        if pendingSwitch {
+            chordCancelled = true
+        }
+
+        return Unmanaged.passUnretained(event)
+    }
+
     guard type == .flagsChanged else {
         return Unmanaged.passUnretained(event)
     }
 
-    let relevantFlags = event.flags.intersection([.maskAlternate, .maskShift, .maskControl, .maskCommand])
+    let relevantFlags = event.flags.intersection(modifierMask)
     let pressed = relevantFlags == triggerMask
-    let shouldBypass = pressed && isRemoteDesktopActive()
 
-    if pressed && !wasPressed && !shouldBypass {
-        switchToNextInputSource()
+    if pressed && !triggerIsDown {
+        bypassingTrigger = isRemoteDesktopActive()
+        pendingSwitch = !bypassingTrigger
+        chordCancelled = false
+    } else if !pressed && triggerIsDown {
+        if pendingSwitch && !chordCancelled && !bypassingTrigger {
+            switchToNextInputSource()
+            triggerIsDown = pressed
+            pendingSwitch = false
+            chordCancelled = false
+            bypassingTrigger = false
+
+            if suppressTrigger {
+                return nil
+            }
+        }
+
+        pendingSwitch = false
+        chordCancelled = false
+        bypassingTrigger = false
     }
 
-    wasPressed = pressed
-    if suppressTrigger && pressed && !shouldBypass {
-        return nil
-    }
+    triggerIsDown = pressed
 
     return Unmanaged.passUnretained(event)
 }
 
-guard let eventTap = CGEvent.tapCreate(
-    tap: .cgSessionEventTap,
-    place: .headInsertEventTap,
-    options: suppressTrigger ? .defaultTap : .listenOnly,
-    eventsOfInterest: eventMask,
-    callback: callback,
-    userInfo: nil
-) else {
-    log("cannot create event tap. Grant Accessibility and Input Monitoring permission to this binary.")
-    exit(1)
-}
+private func setupEventTap() -> Bool {
+    if eventTap != nil {
+        return true
+    }
 
-let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
-CFRunLoopAddSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
-CGEvent.tapEnable(tap: eventTap, enable: true)
+    guard hasInputMonitoringAccess() else {
+        log("Input Monitoring permission is not granted")
+        return false
+    }
+
+    guard !suppressTrigger || hasAccessibilityAccess() else {
+        log("Accessibility permission is not granted")
+        return false
+    }
+
+    guard let tap = CGEvent.tapCreate(
+        tap: .cgSessionEventTap,
+        place: .headInsertEventTap,
+        options: suppressTrigger ? .defaultTap : .listenOnly,
+        eventsOfInterest: eventMask,
+        callback: callback,
+        userInfo: nil
+    ) else {
+        log("cannot create event tap. Grant Accessibility and Input Monitoring permission to this binary.")
+        return false
+    }
+
+    let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
+    CGEvent.tapEnable(tap: tap, enable: true)
+    eventTap = tap
+    eventTapRunLoopSource = runLoopSource
+    return true
+}
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 appController = AppController()
+_ = setupEventTap()
 app.run()
