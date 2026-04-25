@@ -20,6 +20,10 @@ iconutil -c icns "$ROOT_DIR/Resources/AppIcon.iconset" -o "$RESOURCES_DIR/AppIco
 
 cp "$ROOT_DIR/Info.plist" "$CONTENTS_DIR/Info.plist"
 
+eval "$("$ROOT_DIR/scripts/version.sh" --shell)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$CONTENTS_DIR/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$CONTENTS_DIR/Info.plist"
+
 arch_list=(${(z)ARCHS})
 if (( ${#arch_list[@]} == 1 )); then
     swiftc "$ROOT_DIR/Sources/$APP_NAME/main.swift" -o "$MACOS_DIR/$APP_NAME"

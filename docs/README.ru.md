@@ -56,6 +56,12 @@ build/AltShiftInputSwitcher.dmg
 build/AltShiftInputSwitcher.dmg.sha256
 ```
 
+## Версионирование
+
+Локальная сборка использует валидную версию из `Info.plist` и build number из количества git-коммитов. Это оставляет dev-сборки корректными для macOS без ручного изменения версии.
+
+Release workflow берет marketing version из git-тега `vX.Y.Z` и записывает ее в `CFBundleShortVersionString`. `CFBundleVersion` записывается из номера запуска GitHub Actions (`github.run_number`).
+
 ## Локальная установка для разработки
 
 ```sh
@@ -94,6 +100,8 @@ CI собирает приложение на push и pull request. Push semver-
 git tag v1.0.0
 git push origin v1.0.0
 ```
+
+Тег является источником правды для релизной версии приложения. Например, тег `v1.0.0` соберет приложение с `CFBundleShortVersionString = 1.0.0`.
 
 Для стандартного release workflow не нужен Apple Developer Program. Если signing secrets не настроены, GitHub Actions соберет ad-hoc signed DMG и прикрепит его к релизу.
 

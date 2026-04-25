@@ -44,9 +44,16 @@ jobs:
         run: ./scripts/package_dmg.sh
         env:
           ARCHS: arm64 x86_64
+          APP_VERSION: ${{ github.ref_name }}
+          BUILD_NUMBER: ${{ github.run_number }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+
+      - name: Verify app version
+        run: |
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/AltShiftInputSwitcher.app/Contents/Info.plist)" = "${GITHUB_REF_NAME#v}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/AltShiftInputSwitcher.app/Contents/Info.plist)" = "$GITHUB_RUN_NUMBER"
 
       - name: Verify DMG
         run: hdiutil verify build/AltShiftInputSwitcher.dmg

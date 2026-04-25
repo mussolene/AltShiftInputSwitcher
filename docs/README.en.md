@@ -56,6 +56,12 @@ build/AltShiftInputSwitcher.dmg
 build/AltShiftInputSwitcher.dmg.sha256
 ```
 
+## Versioning
+
+Local builds use the valid version from `Info.plist` and a build number derived from the git commit count. This keeps development builds macOS-compatible without manually editing the version.
+
+The release workflow uses the git tag `vX.Y.Z` as the marketing version and writes it to `CFBundleShortVersionString`. `CFBundleVersion` is written from the GitHub Actions run number (`github.run_number`).
+
 ## Local Install for Development
 
 ```sh
@@ -94,6 +100,8 @@ CI builds the app on pushes and pull requests. Pushing a semver tag named `v*.*.
 git tag v1.0.0
 git push origin v1.0.0
 ```
+
+The tag is the source of truth for the release version. For example, tag `v1.0.0` builds the app with `CFBundleShortVersionString = 1.0.0`.
 
 No Apple Developer Program account is required for the default release workflow. If no signing secrets are configured, GitHub Actions builds an ad-hoc signed DMG and attaches it to the release.
 
