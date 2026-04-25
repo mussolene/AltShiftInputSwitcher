@@ -1,0 +1,15 @@
+.DS_Store
+build/
+*.log
+
+# Local signing/notarization material. GitHub Actions should receive these
+# through repository secrets, never from committed files.
+.env
+.env.*
+*.p12
+*.cer
+*.cert
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
