@@ -180,6 +180,35 @@ private func hasAccessibilityAccess() -> Bool {
     AXIsProcessTrustedWithOptions(nil)
 }
 
+private func resetTriggerState() {
+    triggerIsDown = false
+    pendingSwitch = false
+    chordCancelled = false
+    bypassingTrigger = false
+}
+
+private func removeEventTap() {
+    if let runLoopSource = eventTapRunLoopSource {
+        CFRunLoopRemoveSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
+    }
+
+    eventTap = nil
+    eventTapRunLoopSource = nil
+    resetTriggerState()
+}
+
+private func eventTapStatus() -> String {
+    guard let tap = eventTap else {
+        return "inactive"
+    }
+
+    if !CFMachPortIsValid(tap) {
+        return "invalid"
+    }
+
+    return CGEvent.tapIsEnabled(tap: tap) ? "active" : "disabled"
+}
+
 final class AppController: NSObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let launchAtLoginItem = NSMenuItem(title: "Start at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
@@ -222,11 +251,9 @@ final class AppController: NSObject {
         menu.addItem(inputStatusItem)
         menu.addItem(accessibilityStatusItem)
 
-        if eventTap == nil {
-            let inactiveItem = NSMenuItem(title: "Keyboard listener: inactive", action: nil, keyEquivalent: "")
-            inactiveItem.isEnabled = false
-            menu.addItem(inactiveItem)
-        }
+        let listenerStatusItem = NSMenuItem(title: "Keyboard listener: \(eventTapStatus())", action: nil, keyEquivalent: "")
+        listenerStatusItem.isEnabled = false
+        menu.addItem(listenerStatusItem)
 
         menu.addItem(NSMenuItem(title: "Request Permissions", action: #selector(requestPermissions), keyEquivalent: ""))
         menu.addItem(.separator())
@@ -265,7 +292,7 @@ final class AppController: NSObject {
     }
 
     @objc private func refreshPermissions() {
-        _ = setupEventTap()
+        _ = ensureEventTap()
         rebuildMenu()
     }
 
@@ -311,6 +338,16 @@ private let eventMask =
     CGEventMask(1 << CGEventType.keyDown.rawValue)
 
 private let callback: CGEventTapCallBack = { _, type, event, _ in
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        if let tap = eventTap, CFMachPortIsValid(tap) {
+            log("event tap was disabled by macOS; re-enabling")
+            CGEvent.tapEnable(tap: tap, enable: true)
+            resetTriggerState()
+        }
+
+        return Unmanaged.passUnretained(event)
+    }
+
     if type == .keyDown {
         if pendingSwitch {
             chordCancelled = true
@@ -353,9 +390,29 @@ private let callback: CGEventTapCallBack = { _, type, event, _ in
     return Unmanaged.passUnretained(event)
 }
 
+private func ensureEventTap() -> Bool {
+    guard let tap = eventTap else {
+        return setupEventTap()
+    }
+
+    if !CFMachPortIsValid(tap) {
+        log("event tap is invalid; recreating")
+        removeEventTap()
+        return setupEventTap()
+    }
+
+    if !CGEvent.tapIsEnabled(tap: tap) {
+        log("event tap is disabled; re-enabling")
+        CGEvent.tapEnable(tap: tap, enable: true)
+        resetTriggerState()
+    }
+
+    return true
+}
+
 private func setupEventTap() -> Bool {
     if eventTap != nil {
-        return true
+        return ensureEventTap()
     }
 
     guard hasInputMonitoringAccess() else {
@@ -385,11 +442,12 @@ private func setupEventTap() -> Bool {
     CGEvent.tapEnable(tap: tap, enable: true)
     eventTap = tap
     eventTapRunLoopSource = runLoopSource
+    log("event tap is active")
     return true
 }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 appController = AppController()
-_ = setupEventTap()
+_ = ensureEventTap()
 app.run()
