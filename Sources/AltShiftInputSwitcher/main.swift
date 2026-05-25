@@ -11,6 +11,7 @@ private var pendingSwitch = false
 private var chordCancelled = false
 private var bypassingTrigger = false
 private var lastSwitch = Date.distantPast
+private var canSuppressTrigger = false
 private let suppressTrigger = !CommandLine.arguments.contains("--listen-only")
 private let bundleID = "com.maxon.AltShiftInputSwitcher"
 private let remoteDesktopBundleIDs: Set<String> = [
@@ -194,6 +195,7 @@ private func removeEventTap() {
 
     eventTap = nil
     eventTapRunLoopSource = nil
+    canSuppressTrigger = false
     resetTriggerState()
 }
 
@@ -375,7 +377,7 @@ private let callback: CGEventTapCallBack = { _, type, event, _ in
             chordCancelled = false
             bypassingTrigger = false
 
-            if suppressTrigger {
+            if canSuppressTrigger {
                 return nil
             }
         }
@@ -420,15 +422,15 @@ private func setupEventTap() -> Bool {
         return false
     }
 
-    guard !suppressTrigger || hasAccessibilityAccess() else {
-        log("Accessibility permission is not granted")
-        return false
+    canSuppressTrigger = suppressTrigger && hasAccessibilityAccess()
+    if suppressTrigger && !canSuppressTrigger {
+        log("Accessibility permission is not granted; continuing without shortcut suppression")
     }
 
     guard let tap = CGEvent.tapCreate(
         tap: .cgSessionEventTap,
         place: .headInsertEventTap,
-        options: suppressTrigger ? .defaultTap : .listenOnly,
+        options: canSuppressTrigger ? .defaultTap : .listenOnly,
         eventsOfInterest: eventMask,
         callback: callback,
         userInfo: nil
